@@ -15,7 +15,8 @@
 <script>
 // ===== НАСТРОЙКИ: меняй здесь =====
 const LINES = ['Никуся,', 'ты у меня', 'самая', 'лучшая'];  // текст по строкам
-const WORD  = 'самая*лучшая*';                              // из этих слов всё состоит
+const FLOWER_WORDS = 'ты*у*меня*';     // из этих слов цветок
+const HEART_WORDS  = 'самая*лучшая*';  // из этих слов сердце и финальная фраза
 const T = { appear: 4.5, flower: 4.5, morph: 2.6, heart: 4.5 }; // секунды
 // ==================================
 
@@ -30,7 +31,7 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 let W, H, DPR, stages, parts, start, under;
 
 // Рисуем фигуру на скрытом холсте и берём из него точки по сетке
-function sample(step, draw, gap = 1.45) {
+function sample(step, draw, WORD, gap = 1.45) {
   const o = document.createElement('canvas');
   o.width = W; o.height = H;
   const g = o.getContext('2d', { willReadFrequently: true });
@@ -41,7 +42,7 @@ function sample(step, draw, gap = 1.45) {
     for (let x = step / 2 | 0, col = 0; x < W; x += step, col++) {
       const i = (y * W + x) * 4, n = col + row * 6, pos = n % WORD.length;
       // word: номер конкретного слова, его буквы летают вместе
-      const word = row * 1000 + Math.floor(n / WORD.length) * 2 + (pos > WORD.indexOf('*') ? 1 : 0);
+      const word = row * 1000 + Math.floor(n / WORD.length) * 10 + WORD.slice(0, pos).split('*').length;
       if (d[i + 3] > 120)
         pts.push({ x, y, word, ch: WORD[pos],
                    c: [d[i], d[i+1], d[i+2]].map(v => Math.min(255, Math.round(v / 24) * 24)) });
@@ -136,9 +137,9 @@ function build() {
   cv.width = W * DPR; cv.height = H * DPR;
   const u = Math.min(W, H * 0.6);
   stages = [
-    sample(Math.max(6, Math.round(u / 54)), drawFlower),
-    sample(Math.max(6, Math.round(u / 50)), drawHeart),
-    sample(Math.max(3, Math.round(u / 100)), drawText, 1.1),
+    sample(Math.max(6, Math.round(u / 54)), drawFlower, FLOWER_WORDS),
+    sample(Math.max(6, Math.round(u / 50)), drawHeart, HEART_WORDS),
+    sample(Math.max(3, Math.round(u / 100)), drawText, HEART_WORDS, 1.1),
   ];
   // мягкая подложка под финальной фразой, чтобы она легко читалась
   under = document.createElement('canvas'); under.width = W; under.height = H;
