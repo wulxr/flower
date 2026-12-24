@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Для тебя 🌸</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none}
+  canvas{display:block;width:100vw;height:100vh;height:100dvh}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Цветок превращается в сердце, а затем в признание"></canvas>
+<script>
+// ===== НАСТРОЙКИ: меняй здесь =====
+const LINES = ['Никуся,', 'ты у меня', 'самая', 'лучшая'];  // текст по строкам
+const WORD  = 'самая*лучшая*';                              // из этих слов всё состоит
+const T = { appear: 4.5, flower: 4.5, morph: 2.6, heart: 4.5 }; // секунды
+// ==================================
+
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) {
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch (e) {}
+  try { tg.disableVerticalSwipes(); } catch (e) {}
+}
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W, H, DPR, stages, parts, start, under;
+
+// Рисуем фигуру на скрытом холсте и берём из него точки по сетке
+function sample(step, draw, gap = 1.45) {
+  const o = document.createElement('canvas');
+  o.width = W; o.height = H;
+  const g = o.getContext('2d', { willReadFrequently: true });
+  draw(g);
+  const d = g.getImageData(0, 0, W, H).data, pts = [];
+  const rowH = Math.round(step * gap); // строки раздвинуты, чтобы слова читались
+  for (let y = rowH / 2 | 0, row = 0; y < H; y += rowH, row++)
+    for (let x = step / 2 | 0, col = 0; x < W; x += step, col++) {
+      const i = (y * W + x) * 4, n = col + row * 6, pos = n % WORD.length;
+      // word: номер конкретного слова, его буквы летают вместе
+      const word = row * 1000 + Math.floor(n / WORD.length) * 2 + (pos > WORD.indexOf('*') ? 1 : 0);
+      if (d[i + 3] > 120)
+        pts.push({ x, y, word, ch: WORD[pos],
+                   c: [d[i], d[i+1], d[i+2]].map(v => Math.min(255, Math.round(v / 24) * 24)) });
+    }
+  return { pts, step };
+}
+
+function drawFlower(g) {
+  const R = Math.min(W * 0.47, H * 0.34);
+  g.translate(W / 2, H / 2);
+  const layers = [ // число лепестков, радиус, поворот, цвет края, цвет середины, цвет кончика
+    [6, 1.00, 0.00, '#90104c', '#e0176c', '#ff4f9a'],
+    [6, 0.68, Math.PI / 6, '#e0348a', '#ff70b0', '#ffc2de'],
+    [5, 0.40, 0.00, '#f472b0', '#ffc4e0', '#ffffff'],
+  ];
+  for (const [n, k, rot, base, mid, tip] of layers)
+    for (let i = 0; i < n; i++) {
+      g.save();
+      g.rotate(rot + i * 2 * Math.PI / n);
+      const r = R * k, w = r * 0.42;
+      const gr = g.createLinearGradient(0, 0, 0, -r);
+      gr.addColorStop(0, base); gr.addColorStop(0.55, mid); gr.addColorStop(1, tip);
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.bezierCurveTo(-w * 0.5, -r * 0.2, -w * 1.35, -r * 0.95, -w * 0.3, -r);
+      g.quadraticCurveTo(0, -r * 0.88, w * 0.3, -r);
+      g.bezierCurveTo(w * 1.35, -r * 0.95, w * 0.5, -r * 0.2, 0, 0);
+      g.fillStyle = gr; g.fill();
+      g.globalCompositeOperation = 'destination-out'; // тёмный зазор между лепестками
+      g.lineWidth = R * 0.07; g.stroke();
+      g.restore();
+    }
+  g.beginPath(); g.arc(0, 0, R * 0.1, 0, 7); g.fillStyle = '#ffd030'; g.fill();
+}
+
+// Пиксельное сердце, как на гифке
+const HEART = [
+  '..AAA...AAA..',
+  '.ABBBA.ABBBA.',
+  'ABWWCBABCWWBA',
+  'ABWCCCBCCCWBA',
+  'ABCCCCCCCCCBA',
+  'ABCCCCCCCCCBA',
+  '.ABCCCCCCCBA.',
+  '..ABCCCCCBA..',
+  '...ABCCCBA...',
+  '....ABCBA....',
+  '.....ABA.....',
+  '......A......',
+];
+const HC = { A: '#d80080', B: '#e835a8', C: '#ee80dc', W: '#fff4fc' };
+function drawHeart(g) {
+  const s = Math.min(W * 0.9 / 13, H * 0.55 / 12);
+  const x0 = (W - s * 13) / 2, y0 = (H - s * 12) / 2;
+  HEART.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch !== '.') { g.fillStyle = HC[ch]; g.fillRect(x0 + x * s, y0 + y * s, s + 1, s + 1); }
+  }));
+}
+
+function drawText(g) {
+  const font = px => `900 ${px}px system-ui, -apple-system, Roboto, Arial, sans-serif`;
+  g.font = font(100);
+  const widest = Math.max(...LINES.map(l => g.measureText(l).width));
+  const px = Math.min(100 * W * 0.9 / widest, H * 0.6 / (LINES.length * 1.2));
+  g.font = font(px); g.textAlign = 'center'; g.textBaseline = 'middle';
+  LINES.forEach((l, i) => {
+    g.fillStyle = ['#ffffff', '#ff8fc4', '#ff5ca8', '#ff2f8e'][i % 4];
+    g.fillText(l, W / 2, H / 2 + (i - (LINES.length - 1) / 2) * px * 1.2);
+  });
+}
+
+// Заранее рисуем каждый символ со свечением: так анимация не тормозит на телефоне
+const cache = new Map();
+function glyph(ch, c) {
+  const key = ch + c;
+  let s = cache.get(key);
+  if (!s) {
+    s = document.createElement('canvas'); s.width = s.height = 48;
+    const g = s.getContext('2d');
+    g.font = '900 28px ui-monospace, Menlo, Consolas, monospace';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = g.fillStyle = `rgb(${c})`; g.shadowBlur = 9;
+    g.fillText(ch, 24, 24); g.fillText(ch, 24, 24);
+    cache.set(key, s);
+  }
+  return s;
+}
+
+function build() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  const u = Math.min(W, H * 0.6);
+  stages = [
+    sample(Math.max(6, Math.round(u / 54)), drawFlower),
+    sample(Math.max(6, Math.round(u / 50)), drawHeart),
+    sample(Math.max(3, Math.round(u / 100)), drawText, 1.1),
+  ];
+  // мягкая подложка под финальной фразой, чтобы она легко читалась
+  under = document.createElement('canvas'); under.width = W; under.height = H;
+  drawText(under.getContext('2d'));
+  const n = Math.max(...stages.map(s => s.pts.length));
+  // сортируем по углу, чтобы частицы перетекали по спирали, а не хаотично
+  const key = p => Math.atan2(p.y - H / 2, p.x - W / 2) * 1000 + Math.hypot(p.x - W / 2, p.y - H / 2);
+  for (const s of stages) {
+    s.pts.sort((a, b) => key(a) - key(b));
+    const m = s.pts.length;
+    s.all = Array.from({ length: n }, (_, i) => {
+      const j = Math.floor(i * m / n);
+      return { ...s.pts[j], dup: i > 0 && j === Math.floor((i - 1) * m / n) };
+    });
+  }
+  const seeds = new Map(); // общая случайность на всё слово
+  const seed = w => seeds.get(w) || seeds.set(w, { d: Math.random(), a: Math.random() * 7, r: Math.random() }).get(w);
+  parts = stages[0].all.map(p => seed(p.word));
+}
+
+const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const clamp = t => Math.max(0, Math.min(1, t));
+// двойной удар сердца
+const beat = t => { const p = t % 1.25; return Math.exp(-((p - 0.12) ** 2) / 0.004) + 0.6 * Math.exp(-((p - 0.38) ** 2) / 0.006); };
+
+function state(t) { // какая фигура сейчас и насколько идёт переход
+  let x = t - T.appear - T.flower;
+  if (x < 0) return [0, 0, 0];
+  if (x < T.morph) return [0, 1, x / T.morph];
+  x -= T.morph;
+  if (x < T.heart) return [1, 1, 0];
+  x -= T.heart;
+  if (x < T.morph) return [1, 2, x / T.morph];
+  return [2, 2, 0];
+}
+
+function frame(now) {
+  if (start === undefined) start = now;
+  const t = (now - start) / 1000;
+  const [i, j, m] = state(t);
+  const pulse = k => k === 0 ? 1 + 0.045 * Math.sin(t * 2.6)
+                 : k === 1 ? 1 + 0.09 * beat(t)
+                 : 1 + 0.018 * beat(t);
+  const scale = pulse(i) + (pulse(j) - pulse(i)) * m;
+  const A = stages[i], B = stages[j];
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.globalAlpha = 1; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+
+  const glow = i === 2 ? 1 : j === 2 ? clamp(m * 3 - 2) : 0;
+  if (glow) {
+    ctx.globalAlpha = 0.5 * glow;
+    ctx.drawImage(under, W / 2 * (1 - scale), H / 2 * (1 - scale), W * scale, H * scale);
+  }
+
+  parts.forEach((p, k) => {
+    const a = A.all[k], b = B.all[k];
+    const e = ease(clamp(m * 1.45 - p.d * 0.45));
+    const swirl = Math.sin(e * Math.PI) * (12 + p.r * 45);
+    let x = a.x + (b.x - a.x) * e + Math.cos(p.a + e * 5) * swirl;
+    let y = a.y + (b.y - a.y) * e + Math.sin(p.a + e * 5) * swirl;
+    x = W / 2 + (x - W / 2) * scale + Math.sin(t * 2 + p.a) * 0.5;
+    y = H / 2 + (y - H / 2) * scale + Math.cos(t * 2 + p.a) * 0.5;
+
+    const born = ease(clamp(t / T.appear * 2.2 - p.d * 1.2)); // слова по очереди слетаются в цветок
+    if (born < 1) {
+      x += Math.cos(p.a) * (1 - born) * W * (0.5 + p.r * 0.5);
+      y += Math.sin(p.a) * (1 - born) * H * (0.3 + p.r * 0.3);
+    }
+    const cur = e < 0.5 ? a : b;
+    const size = (A.step + (B.step - A.step) * e) * 1.65 / 28 * 48;
+    ctx.globalAlpha = Math.min(1, born * 3) * (cur.dup && (e === 0 || e === 1) ? 0 : 0.88 + 0.12 * Math.sin(t * 3 + p.a * 4));
+    if (ctx.globalAlpha > 0.01) ctx.drawImage(glyph(cur.ch, cur.c), x - size / 2, y - size / 2, size, size);
+  });
+  requestAnimationFrame(frame);
+}
+
+build();
+requestAnimationFrame(frame);
+addEventListener('resize', () => { if (cv.clientWidth !== W || Math.abs(cv.clientHeight - H) > 2) build(); });
+// нажатие после финала — показать заново
+cv.addEventListener('pointerdown', () => {
+  if (performance.now() - start > (T.appear + T.flower + T.heart + 2 * T.morph + 1) * 1000) start = undefined;
+});
+</script>
+</body>
+</html>
